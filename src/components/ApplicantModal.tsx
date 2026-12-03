@@ -3116,6 +3116,19 @@ Interviewer: ${interviewerName}`;
                     disabled={!canEditApplicantDetails}
                   />
                 </div>
+                <div>
+                  <label className="text-sm font-medium text-muted-foreground">
+                    School / College Name
+                  </label>
+                  <EditableCell
+                    applicant={currentApplicant}
+                    field="school_college_name"
+                    displayValue={currentApplicant.school_college_name || ""}
+                    onUpdate={handleUpdate}
+                    disabled={!canEditApplicantDetails}
+                    placeholder="Enter school or college name"
+                  />
+                </div>
 
                 {/* Conditional Graduation Fields */}
                 {(currentApplicant.qualification_name?.toLowerCase().includes('pursuing') || 
