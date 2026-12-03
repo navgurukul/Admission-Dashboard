@@ -35,6 +35,7 @@ export const ALL_CSV_FIELDS: CSVField[] = [
   { id: 'middle_name', label: 'Middle Name', category: 'Personal Information' },
   { id: 'last_name', label: 'Last Name', category: 'Personal Information', required: true },
   { id: 'gender', label: 'Gender', category: 'Personal Information' },
+  { id: 'category', label: 'Category', category: 'Personal Information' },
   { id: 'dob', label: 'Date of Birth', category: 'Personal Information' },
   { id: 'email', label: 'Email', category: 'Personal Information' },
   { id: 'phone_number', label: '*Phone Number', category: 'Personal Information' },
