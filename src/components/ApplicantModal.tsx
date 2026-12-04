@@ -82,6 +82,7 @@ import {
   getAvailableTemplates,
   resetStudentData,
   getInterviewQuestions,
+  getSchedulingHistory,
   type CompleteStudentData,
 } from "@/utils/api";
 import { InlineSubform } from "@/components/Subform";
@@ -129,6 +130,32 @@ const getCfrQnaFromRound = (round: any): any[] => {
     round?.cfr_feedback?.qna,
   ];
   return candidates.map(normalizeCfrQna).find((qna) => qna.length > 0) || [];
+};
+
+const HistoryCommentCell = ({ comments }: { comments?: string | null }) => {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const comment = comments?.trim() || "—";
+  const sentences = comment.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [comment];
+  const preview = sentences[0].trim();
+  const isLong = comment !== "—" && (sentences.length > 2 || comment.length > 160);
+
+  return (
+    <div className="min-w-[220px] max-w-[280px] whitespace-normal break-words">
+      <div className={isExpanded ? "" : "line-clamp-2"}>
+        {isExpanded ? comment : isLong ? preview : comment}
+      </div>
+      {isLong && (
+        <button
+          type="button"
+          className="mt-1 text-xs font-medium text-blue-600 hover:text-blue-800"
+          aria-expanded={isExpanded}
+          onClick={() => setIsExpanded((expanded) => !expanded)}
+        >
+          {isExpanded ? "Read less" : "Read more"}
+        </button>
+      )}
+    </div>
+  );
 };
 
 const getCfrQnaFromSchedule = (schedule: any): any[] => {
@@ -322,6 +349,7 @@ export function ApplicantModal({
   const [transitionsData, setTransitionsData] = useState<any>(null);
   // const [showCommentsModal, setShowCommentsModal] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [activeSchedulingAccordion, setActiveSchedulingAccordion] = useState<string>("");
   const [joiningDate, setJoiningDate] = useState("");
   const [districtOptions, setDistrictOptions] = useState<
     { value: string; label: string }[]
@@ -357,6 +385,11 @@ export function ApplicantModal({
 
   // History modal states
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyTab, setHistoryTab] = useState<"round-results" | "schedule-activity">("round-results");
+  const [archivedSchedulingHistory, setArchivedSchedulingHistory] = useState<any[]>([]);
+  const [isLoadingArchivedSchedulingHistory, setIsLoadingArchivedSchedulingHistory] = useState(false);
+  const [schedulingHistoryError, setSchedulingHistoryError] = useState(false);
+  const [expandedScheduleRemarks, setExpandedScheduleRemarks] = useState<Set<string>>(new Set());
 
 
   // Interview details modal states
@@ -2690,6 +2723,59 @@ Interviewer: ${interviewerName}`;
     }));
   }, [archivedExamSessions, archivedLearnerRounds, archivedCulturalRounds]);
 
+  useEffect(() => {
+    if (!showHistoryModal || !currentApplicant?.id) return;
+    let cancelled = false;
+    setIsLoadingArchivedSchedulingHistory(true);
+    setSchedulingHistoryError(false);
+
+    Promise.allSettled([
+      getSchedulingHistory("LR", currentApplicant.id, true),
+      getSchedulingHistory("CFR", currentApplicant.id, true),
+    ])
+      .then((results) => {
+        if (cancelled) return;
+        const rows: any[] = [];
+        let hadError = false;
+        results.forEach((result) => {
+          if (result.status === "rejected") {
+            hadError = true;
+            console.error("Failed to load archived scheduling history", result.reason);
+            return;
+          }
+          const response: any = result.value;
+          const data = Array.isArray(response?.data)
+            ? response.data
+            : Array.isArray(response?.history)
+              ? response.history
+              : Array.isArray(response)
+                ? response
+                : [];
+          rows.push(...data.filter((row: any) => row.is_archived === true));
+        });
+        setArchivedSchedulingHistory(rows);
+        setSchedulingHistoryError(hadError);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingArchivedSchedulingHistory(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [showHistoryModal, currentApplicant?.id]);
+
+  const historyAttemptNumbers = useMemo(() => {
+    const numbers = new Set<number>(groupedAttempts.map((attempt: any) => Number(attempt.attemptNumber)));
+    archivedSchedulingHistory.forEach((row: any) => {
+      const attemptNumber = Number(row.attempt_number);
+      if (Number.isInteger(attemptNumber) && attemptNumber > 0) numbers.add(attemptNumber);
+    });
+    return Array.from(numbers).filter((number) => Number.isInteger(number) && number > 0).sort((a, b) => b - a);
+  }, [groupedAttempts, archivedSchedulingHistory]);
+  const archivedSchedulingRowsWithoutAttempt = archivedSchedulingHistory.filter((row: any) => {
+    const attemptNumber = Number(row.attempt_number);
+    return !Number.isInteger(attemptNumber) || attemptNumber <= 0;
+  }).length;
+
   // Early return AFTER all hooks
   if (!applicant || !currentApplicant) return null;
 
@@ -3394,7 +3480,7 @@ Interviewer: ${interviewerName}`;
           />
 
           {/* LR Scheduling Accordion */}
-          <Accordion type="single" collapsible className="w-full mb-2">
+          <Accordion type="single" collapsible value={activeSchedulingAccordion} onValueChange={setActiveSchedulingAccordion} className="w-full mb-2">
             <AccordionItem value="lr-scheduling" className="border-none">
               <AccordionTrigger className="w-fit flex-none inline-flex items-center gap-2 bg-pink-50 border border-pink-200 text-pink-700 hover:text-pink-800 hover:bg-pink-100 hover:no-underline py-2 px-4 rounded-md shadow-sm transition-colors">
                 <CalendarIcon className="h-4 w-4" />
@@ -3404,6 +3490,7 @@ Interviewer: ${interviewerName}`;
                 <ApplicantScheduling 
                   student={currentApplicant} 
                   targetRound="LR"
+                  active={activeSchedulingAccordion === "lr-scheduling"}
                   onProfileUpdate={() => setRefreshKey(prev => prev + 1)}
                 />
               </AccordionContent>
@@ -3515,7 +3602,7 @@ Interviewer: ${interviewerName}`;
             </div>
             {/* CFR Scheduling Accordion */}
             <div className="col-span-full w-full mt-4">
-              <Accordion type="single" collapsible className="w-full">
+              <Accordion type="single" collapsible value={activeSchedulingAccordion} onValueChange={setActiveSchedulingAccordion} className="w-full">
                 <AccordionItem value="cfr-scheduling" className="border-none">
                   <AccordionTrigger className="w-fit flex-none inline-flex items-center gap-2 bg-pink-50 border border-pink-200 text-pink-700 hover:text-pink-800 hover:bg-pink-100 hover:no-underline py-2 px-4 rounded-md shadow-sm transition-colors">
                     <CalendarIcon className="h-4 w-4" />
@@ -3525,6 +3612,7 @@ Interviewer: ${interviewerName}`;
                     <ApplicantScheduling 
                       student={currentApplicant} 
                       targetRound="CFR"
+                      active={activeSchedulingAccordion === "cfr-scheduling"}
                       onProfileUpdate={() => setRefreshKey(prev => prev + 1)}
                     />
                   </AccordionContent>
@@ -4229,7 +4317,7 @@ Interviewer: ${interviewerName}`;
 
       {/* ── Student History Modal ── */}
       <Dialog open={showHistoryModal} onOpenChange={setShowHistoryModal}>
-        <DialogContent className="max-w-5xl max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogContent className="w-[95vw] max-w-7xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
           {/* Header */}
           <div className="px-6 py-4 border-b bg-gradient-to-r from-blue-50 to-indigo-50">
             <div className="flex items-center gap-3">
@@ -4241,7 +4329,7 @@ Interviewer: ${interviewerName}`;
                   Past Attempts History
                 </DialogTitle>
                 <DialogDescription className="text-sm text-gray-500 mt-0.5">
-                  {currentApplicant?.first_name} {currentApplicant?.last_name} — {groupedAttempts.length > 0 ? `${groupedAttempts.length} past ${groupedAttempts.length === 1 ? "attempt" : "attempts"} found` : "no past attempts"}
+                  {currentApplicant?.first_name} {currentApplicant?.last_name} — {historyAttemptNumbers.length > 0 ? `${historyAttemptNumbers.length} past ${historyAttemptNumbers.length === 1 ? "attempt" : "attempts"} found` : "no past attempts"}
                 </DialogDescription>
               </div>
             </div>
@@ -4250,6 +4338,28 @@ Interviewer: ${interviewerName}`;
           {/* Scrollable body */}
           <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">
 
+            <div className="mb-4 grid flex-none grid-cols-2 rounded-lg bg-blue-50 p-1" role="tablist" aria-label="Applicant history">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={historyTab === "round-results"}
+                onClick={() => setHistoryTab("round-results")}
+                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${historyTab === "round-results" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+              >
+                Round Results
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={historyTab === "schedule-activity"}
+                onClick={() => setHistoryTab("schedule-activity")}
+                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${historyTab === "schedule-activity" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+              >
+                Schedule Activity
+              </button>
+            </div>
+
+            {historyTab === "round-results" ? <>
             {groupedAttempts.length === 0 && (
               <div className="text-center py-12">
                 <div className="w-16 h-16 rounded-full bg-gray-100 flex items-center justify-center mx-auto mb-4">
@@ -4295,12 +4405,13 @@ Interviewer: ${interviewerName}`;
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Set</th>
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Test date</th>
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Exam centre</th>
+                               <th className="px-3 py-2 min-w-[220px] font-medium">Feedback</th>
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Updated by</th>
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Created at</th>
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Updated at</th>
                              </tr>
                            </thead>
-                           <tbody className="divide-y divide-gray-100 bg-white">
+                           <tbody className="divide-y divide-gray-100 bg-white [&_td]:align-top">
                               {/* Screening Row */}
                               {attempt.screening.map((session: any, i: number) => {
                                 const status = session.status || "—";
@@ -4319,6 +4430,7 @@ Interviewer: ${interviewerName}`;
                                     <td className="px-3 py-2 whitespace-nowrap">{session.set_name || session.question_set_name || session.question_set_id || "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{session.date_of_test ? new Date(session.date_of_test).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{session.exam_centre || "—"}</td>
+                                    <td className="px-3 py-2"><HistoryCommentCell comments={session.comments} /></td>
                                     <td className="px-3 py-2 whitespace-nowrap">{session.last_updated_by || "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{session.created_at ? new Date(session.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{session.updated_at ? new Date(session.updated_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : "—"}</td>
@@ -4344,6 +4456,7 @@ Interviewer: ${interviewerName}`;
                                     <td className="px-3 py-2 whitespace-nowrap">{round.set_name || round.question_set_name || round.question_set_id || "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.date_of_test ? new Date(round.date_of_test).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.exam_centre || round.mode || "—"}</td>
+                                    <td className="px-3 py-2"><HistoryCommentCell comments={round.comments} /></td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.last_updated_by || "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.created_at ? new Date(round.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.updated_at ? new Date(round.updated_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : "—"}</td>
@@ -4369,6 +4482,7 @@ Interviewer: ${interviewerName}`;
                                     <td className="px-3 py-2 whitespace-nowrap">{round.set_name || round.question_set_name || round.question_set_id || "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.date_of_test ? new Date(round.date_of_test).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.exam_centre || round.mode || "—"}</td>
+                                    <td className="px-3 py-2"><HistoryCommentCell comments={round.comments} /></td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.last_updated_by || "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.created_at ? new Date(round.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : "—"}</td>
                                     <td className="px-3 py-2 whitespace-nowrap">{round.updated_at ? new Date(round.updated_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : "—"}</td>
@@ -4383,6 +4497,120 @@ Interviewer: ${interviewerName}`;
                 );
               })}
             </Accordion>
+            </> : (
+              <div className="space-y-4">
+                {isLoadingArchivedSchedulingHistory && (
+                  <div className="py-10 text-center text-sm text-gray-500">Loading archived schedule activity…</div>
+                )}
+                {!isLoadingArchivedSchedulingHistory && schedulingHistoryError && archivedSchedulingHistory.length === 0 && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-6 text-center text-sm text-amber-800">
+                    Could not load schedule activity. Please close and reopen History to try again.
+                  </div>
+                )}
+                {!isLoadingArchivedSchedulingHistory && archivedSchedulingRowsWithoutAttempt > 0 && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    {archivedSchedulingRowsWithoutAttempt} archived scheduling {archivedSchedulingRowsWithoutAttempt === 1 ? "record is" : "records are"} missing an attempt number, so {archivedSchedulingRowsWithoutAttempt === 1 ? "it is" : "they are"} not assigned to an attempt.
+                  </div>
+                )}
+                {!isLoadingArchivedSchedulingHistory && !schedulingHistoryError && historyAttemptNumbers.length === 0 && (
+                  <div className="rounded-lg border border-dashed py-12 text-center">
+                    <History className="mx-auto mb-3 h-8 w-8 text-gray-300" />
+                    <p className="font-medium text-gray-500">No archived schedule activity found</p>
+                  </div>
+                )}
+                <Accordion
+                  key={`schedule-history-${historyAttemptNumbers.join("-")}`}
+                  type="multiple"
+                  defaultValue={historyAttemptNumbers.length ? [`schedule-attempt-${historyAttemptNumbers[0]}`] : []}
+                  className="min-h-0 space-y-3"
+                >
+                {historyAttemptNumbers.map((attemptNumber) => {
+                  const attemptScheduleRows = archivedSchedulingHistory
+                    .filter((row: any) => Number(row.attempt_number) === attemptNumber)
+                    .sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
+                  const latestAttemptDate = attemptScheduleRows.reduce((latest: number, row: any) => {
+                    const timestamp = new Date(row.created_at || row.updated_at || 0).getTime();
+                    return timestamp > latest ? timestamp : latest;
+                  }, 0);
+                  const attemptDateLabel = latestAttemptDate
+                    ? new Date(latestAttemptDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+                    : "";
+                  return (
+                    <AccordionItem key={`schedule-attempt-${attemptNumber}`} value={`schedule-attempt-${attemptNumber}`} className="overflow-hidden rounded-lg border bg-white shadow-sm">
+                      <AccordionTrigger className="bg-white px-4 py-3 hover:bg-gray-50 hover:no-underline [&>svg]:shrink-0">
+                        <div className="flex w-full items-center justify-between gap-3 text-left">
+                          <span className="font-semibold text-gray-900">Attempt {attemptNumber}</span>
+                          {attemptDateLabel && <span className="ml-auto mr-2 text-xs font-normal text-gray-500">{attemptDateLabel}</span>}
+                        </div>
+                      </AccordionTrigger>
+                      <AccordionContent className="border-t p-3 sm:p-4">
+                        {attemptScheduleRows.length === 0 ? (
+                          <div className="px-3 py-5 text-sm text-gray-400">No archived schedule activity for this attempt.</div>
+                        ) : (
+                          <div className="overflow-x-auto rounded-lg border border-gray-200">
+                            <table className="w-full min-w-[680px] text-left text-sm">
+                              <thead className="border-b bg-white text-xs font-medium text-gray-500">
+                                <tr>
+                                  <th className="px-3 py-2">Round</th>
+                                  <th className="px-3 py-2">Method</th>
+                                  <th className="px-3 py-2">Status</th>
+                                  <th className="px-3 py-2">Remarks</th>
+                                  <th className="px-3 py-2">Logged by</th>
+                                  <th className="whitespace-nowrap px-3 py-2">Date</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100 [&_td]:align-top">
+                                {attemptScheduleRows.map((row: any, index: number) => {
+                                  const status = row.status || "—";
+                                  const round = row.round ?? row.round_type ?? "—";
+                                  const remarkKey = `${round}-${row.id ?? `${attemptNumber}-${index}`}`;
+                                  const isRemarkExpanded = expandedScheduleRemarks.has(remarkKey);
+                                  const statusClass = status.toLowerCase().includes("schedule")
+                                    ? "bg-blue-100 text-blue-700"
+                                    : status.toLowerCase().includes("callback")
+                                      ? "bg-amber-100 text-amber-700"
+                                      : "bg-gray-100 text-gray-700";
+                                  return (
+                                    <tr key={row.id ?? `${round}-${index}`} className="hover:bg-gray-50">
+                                      <td className="px-3 py-2"><span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">{round}</span></td>
+                                      <td className="px-3 py-2">{row.scheduling_method || "—"}</td>
+                                      <td className="px-3 py-2"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass}`}>{status}</span></td>
+                                      <td className="max-w-[320px] px-3 py-2">
+                                        <span className={isRemarkExpanded ? "whitespace-normal" : "line-clamp-2"}>{row.remarks || "—"}</span>
+                                        {(row.remarks || "").length > 90 && (
+                                          <button
+                                            type="button"
+                                            className="mt-1 block text-xs font-medium text-blue-600 hover:text-blue-800"
+                                            onClick={() => setExpandedScheduleRemarks((previous) => {
+                                              const next = new Set(previous);
+                                              if (next.has(remarkKey)) next.delete(remarkKey);
+                                              else next.add(remarkKey);
+                                              return next;
+                                            })}
+                                          >
+                                            {isRemarkExpanded ? "Read less" : "Read more"}
+                                          </button>
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-2">{row.logged_by || "System"}</td>
+                                      <td className="whitespace-nowrap px-3 py-2">{row.created_at ? new Date(row.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"}</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </AccordionContent>
+                    </AccordionItem>
+                  );
+                })}
+                </Accordion>
+                {!isLoadingArchivedSchedulingHistory && schedulingHistoryError && archivedSchedulingHistory.length > 0 && (
+                  <p className="text-center text-xs text-amber-700">Some schedule activity could not be loaded.</p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Footer */}

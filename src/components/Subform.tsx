@@ -276,6 +276,7 @@ export function InlineSubform({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [rowToDelete, setRowToDelete] = useState<number | null>(null);
   const [savingRows, setSavingRows] = useState<Set<number>>(new Set());
+  const [expandedComments, setExpandedComments] = useState<Set<string>>(new Set());
   const { toast } = useToast();
 
   useEffect(() => {
@@ -807,6 +808,11 @@ export function InlineSubform({
                   const isTextAreaField = f.name === "comments" || f.name === "note" || f.name === "notes";
                   const isEditable =
                     row.isEditing && editableFieldsMap[idx].has(f.name) && !isAuditField;
+                  const isCommentField = f.name === "comments" || f.name === "note" || f.name === "notes";
+                  const commentKey = `${row.id ?? idx}:${f.name}`;
+                  const commentText = row[f.name] ? String(row[f.name]) : "—";
+                  const isCommentExpanded = expandedComments.has(commentKey);
+                  const hasLongComment = commentText !== "—" && commentText.length > 180;
                   return (
                     <td
                       key={f.name}
@@ -828,9 +834,26 @@ export function InlineSubform({
                         <div className={`p-2 rounded w-full break-words ${isAuditField ? "bg-gray-50" : "bg-gray-100"}`}>
                           {getDisplayValue(row, f)}
                         </div>
-                      ) : !isEditable && (f.name === "comments" || f.name === "note" || f.name === "notes") ? (
-                        <div className="p-2 rounded bg-gray-50 whitespace-pre-wrap break-words max-w-[400px]">
-                          {row[f.name] || "—"}
+                      ) : !isEditable && isCommentField ? (
+                        <div className="max-w-[400px] whitespace-normal break-words [overflow-wrap:anywhere]">
+                          <div className={isCommentExpanded ? "whitespace-pre-wrap" : "line-clamp-2 whitespace-pre-wrap"}>
+                            {commentText}
+                          </div>
+                          {hasLongComment && (
+                            <button
+                              type="button"
+                              aria-expanded={isCommentExpanded}
+                              className="mt-1 text-xs font-medium text-blue-600 hover:text-blue-800"
+                              onClick={() => setExpandedComments((previous) => {
+                                const next = new Set(previous);
+                                if (next.has(commentKey)) next.delete(commentKey);
+                                else next.add(commentKey);
+                                return next;
+                              })}
+                            >
+                              {isCommentExpanded ? "Read less" : "Read more"}
+                            </button>
+                          )}
                         </div>
                       ) : !isEditable ? (
                         <div className="p-2 rounded bg-gray-50 w-full break-words">
