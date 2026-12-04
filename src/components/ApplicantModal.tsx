@@ -4411,7 +4411,7 @@ Interviewer: ${interviewerName}`;
                                <th className="px-3 py-2 whitespace-nowrap font-medium">Updated at</th>
                              </tr>
                            </thead>
-                           <tbody className="divide-y divide-gray-100 bg-white">
+                           <tbody className="divide-y divide-gray-100 bg-white [&_td]:align-top">
                               {/* Screening Row */}
                               {attempt.screening.map((session: any, i: number) => {
                                 const status = session.status || "—";
@@ -4559,7 +4559,7 @@ Interviewer: ${interviewerName}`;
                                   <th className="whitespace-nowrap px-3 py-2">Date</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-gray-100">
+                              <tbody className="divide-y divide-gray-100 [&_td]:align-top">
                                 {attemptScheduleRows.map((row: any, index: number) => {
                                   const status = row.status || "—";
                                   const round = row.round ?? row.round_type ?? "—";
