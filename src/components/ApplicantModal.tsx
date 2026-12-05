@@ -3137,6 +3137,25 @@ Interviewer: ${interviewerName}`;
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
+                    Date of Birth
+                  </label>
+                  <EditableCell
+                    applicant={currentApplicant}
+                    field="dob"
+                    displayValue={
+                      currentApplicant.dob &&
+                      currentApplicant.dob !== "N/A" &&
+                      !isNaN(new Date(currentApplicant.dob).getTime())
+                        ? String(currentApplicant.dob).slice(0, 10)
+                        : currentApplicant.dob || ""
+                    }
+                    value={currentApplicant.dob || ""}
+                    onUpdate={handleUpdate}
+                    disabled={!canEditApplicantDetails}
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-muted-foreground">
                     WhatsApp Number
                   </label>
                   <EditableCell
