@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
-import { getSchedulingHistory, createSchedulingAttempt } from "@/utils/api";
+import { getSchedulingHistory, getSchedulingStatuses, createSchedulingAttempt } from "@/utils/api";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -11,10 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 interface ApplicantSchedulingProps {
   student: any;
   targetRound: "LR" | "CFR";
+  active: boolean;
   onProfileUpdate?: () => void;
 }
 
-export function ApplicantScheduling({ student, targetRound, onProfileUpdate }: ApplicantSchedulingProps) {
+export function ApplicantScheduling({ student, targetRound, active, onProfileUpdate }: ApplicantSchedulingProps) {
   const { toast } = useToast();
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -24,6 +25,11 @@ export function ApplicantScheduling({ student, targetRound, onProfileUpdate }: A
   const [status, setStatus] = useState("");
   const [remarks, setRemarks] = useState("");
   const [expandedRemarks, setExpandedRemarks] = useState<Set<string>>(new Set());
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [statusesLoading, setStatusesLoading] = useState(false);
+  const [statusesLoaded, setStatusesLoaded] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const inFlightHistoryRequests = useRef(new Set<string>());
 
   const isScreeningPassed = (student?.exam_sessions || []).some((session: any) => {
     if (session?.is_archived === true) return false;
@@ -47,35 +53,80 @@ export function ApplicantScheduling({ student, targetRound, onProfileUpdate }: A
   
   const isTargetRoundPassed = targetRound === "LR" ? isLearningPassed : isCulturalPassed;
 
-  const fetchHistory = React.useCallback(async () => {
+  const fetchHistory = React.useCallback(async (force = false) => {
     if (!student?.id) return;
+    const requestKey = `${targetRound}:${student.id}`;
+    if (inFlightHistoryRequests.current.has(requestKey)) return;
+    if (historyLoaded && !force) return;
+    inFlightHistoryRequests.current.add(requestKey);
     setLoading(true);
     try {
-      const data = await getSchedulingHistory(student.id);
-      const dataArray = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+      const data = await getSchedulingHistory(targetRound, student.id);
+      const dataArray = Array.isArray(data?.data) ? data.data : Array.isArray(data?.history) ? data.history : Array.isArray(data) ? data : [];
       setHistory(dataArray);
+      setHistoryLoaded(true);
     } catch (error) {
       console.error(error);
     } finally {
+      inFlightHistoryRequests.current.delete(requestKey);
       setLoading(false);
     }
-  }, [student?.id]);
+  }, [student?.id, targetRound, historyLoaded]);
 
   useEffect(() => {
-    fetchHistory();
-  }, [fetchHistory]);
+    if (active) fetchHistory();
+  }, [active, fetchHistory]);
 
-  const roundHistory = history.filter((h) => h.round === targetRound || h.round_type === targetRound);
+  useEffect(() => {
+    setHistory([]);
+    setHistoryLoaded(false);
+  }, [student?.id, targetRound]);
+
+  const roundHistory = history.filter((h) => {
+    const rowRound = h.round ?? h.round_type;
+    return !rowRound || rowRound === targetRound;
+  });
 
   const handleOpenModal = () => {
     setStatus("");
     setRemarks("");
     setIsModalOpen(true);
+    if (!statusesLoaded && !statusesLoading) {
+      setStatusesLoading(true);
+      getSchedulingStatuses(targetRound)
+        .then((data) => {
+          const values = data?.data ?? data?.statuses ?? data;
+          const parsedStatuses = Array.isArray(values)
+            ? values
+                .filter((item: any) => typeof item === "string" || item?.is_active !== false)
+                .map((item: any) => typeof item === "string" ? item : item?.status_name ?? item?.status ?? item?.name)
+                .filter((value: unknown): value is string => typeof value === "string" && value.length > 0)
+            : [];
+          setStatuses(parsedStatuses);
+          setStatusesLoaded(true);
+        })
+        .catch((error: any) => {
+          toast({
+            title: "❌ Unable to Load Statuses",
+            description: error.message || "Failed to load statuses",
+            variant: "destructive",
+            className: "border-red-500 bg-red-50 text-red-900",
+          });
+        })
+        .finally(() => {
+          setStatusesLoading(false);
+        });
+    }
   };
 
   const handleSubmit = async () => {
     if (!status) {
-      toast({ title: "Validation Error", description: "Please select status", variant: "destructive" });
+      toast({
+        title: "⚠️ Status Required",
+        description: "Please select a status",
+        variant: "default",
+        className: "border-orange-500 bg-orange-50 text-orange-900",
+      });
       return;
     }
     
@@ -89,15 +140,26 @@ export function ApplicantScheduling({ student, targetRound, onProfileUpdate }: A
         scheduling_method: "Team Assisted"
       });
       
-      toast({ title: "Success", description: "Call attempt logged successfully" });
+      toast({
+        title: "✅ Call Attempt Logged",
+        description: "Call attempt logged successfully",
+        variant: "default",
+        className: "border-green-500 bg-green-50 text-green-900",
+      });
       setIsModalOpen(false);
-      fetchHistory();
+      setHistoryLoaded(false);
+      fetchHistory(true);
       
       if (status === "Disinterested" && onProfileUpdate) {
         onProfileUpdate();
       }
     } catch (error: any) {
-      toast({ title: "Error", description: error.message || "Failed to log attempt", variant: "destructive" });
+      toast({
+        title: "❌ Unable to Log Call Attempt",
+        description: error.message || "Failed to log attempt",
+        variant: "destructive",
+        className: "border-red-500 bg-red-50 text-red-900",
+      });
     } finally {
       setSubmitting(false);
     }
@@ -236,12 +298,7 @@ export function ApplicantScheduling({ student, targetRound, onProfileUpdate }: A
                   <SelectValue placeholder="Select status" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Wrong Number">Wrong Number</SelectItem>
-                  <SelectItem value="Not Responding">Not Responding</SelectItem>
-                  <SelectItem value="Switch Off">Switch Off</SelectItem>
-                  <SelectItem value="Disinterested">Disinterested</SelectItem>
-                  <SelectItem value="Scheduled">Scheduled</SelectItem>
-                  <SelectItem value="Rescheduled">Rescheduled</SelectItem>
+                  {statusesLoading ? <SelectItem value="loading" disabled>Loading statuses...</SelectItem> : statuses.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -256,7 +313,7 @@ export function ApplicantScheduling({ student, targetRound, onProfileUpdate }: A
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleSubmit} disabled={submitting}>
+            <Button onClick={handleSubmit} disabled={submitting || statusesLoading || statuses.length === 0}>
               {submitting ? "Saving..." : "Save Attempt"}
             </Button>
           </DialogFooter>
