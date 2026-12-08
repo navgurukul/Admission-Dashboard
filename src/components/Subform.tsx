@@ -812,7 +812,10 @@ export function InlineSubform({
                   const commentKey = `${row.id ?? idx}:${f.name}`;
                   const commentText = row[f.name] ? String(row[f.name]) : "—";
                   const isCommentExpanded = expandedComments.has(commentKey);
-                  const hasLongComment = commentText !== "—" && commentText.length > 180;
+                  // Show the toggle whenever the two-line preview can hide
+                  // content. A lower threshold also handles short numbered
+                  // comments such as "1. ..." that wrap in this column.
+                  const hasLongComment = commentText !== "—" && (commentText.length > 60 || commentText.includes("\n"));
                   return (
                     <td
                       key={f.name}

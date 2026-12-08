@@ -135,14 +135,15 @@ const getCfrQnaFromRound = (round: any): any[] => {
 const HistoryCommentCell = ({ comments }: { comments?: string | null }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const comment = comments?.trim() || "—";
-  const sentences = comment.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [comment];
-  const preview = sentences[0].trim();
-  const isLong = comment !== "—" && (sentences.length > 2 || comment.length > 160);
+  // Keep the toggle visible for comments that can be clipped by the two-line
+  // preview. Sentence parsing is intentionally avoided here because numbered
+  // comments (for example, "1. ...") can be mistaken for a complete sentence.
+  const isLong = comment !== "—" && (comment.length > 60 || comment.includes("\n"));
 
   return (
     <div className="min-w-[220px] max-w-[280px] whitespace-normal break-words">
       <div className={isExpanded ? "" : "line-clamp-2"}>
-        {isExpanded ? comment : isLong ? preview : comment}
+        {comment}
       </div>
       {isLong && (
         <button
