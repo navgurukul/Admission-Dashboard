@@ -305,6 +305,66 @@ export const searchUsers = async (query: string): Promise<User[]> => {
   return data.data || [];
 };
 
+export const downloadBulkUploadTemplate = async (
+  format: "xlsx" | "csv" = "xlsx",
+  includeSample: boolean = false,
+): Promise<{ blob: Blob; filename: string }> => {
+  const params = new URLSearchParams();
+  if (format === "csv") {
+    params.set("format", "csv");
+    if (includeSample) {
+      params.set("includeSample", "true");
+    }
+  }
+  const query = params.toString();
+  const url = `${BASE_URL}/students/bulkUploadTemplate${query ? `?${query}` : ""}`;
+
+  const headers = getAuthHeaders(false);
+  const requestHeaders: HeadersInit = {};
+  if ((headers as Record<string, string>)["Authorization"]) {
+    requestHeaders["Authorization"] = (headers as Record<string, string>)["Authorization"];
+  }
+
+  const res = await fetch(url, {
+    method: "GET",
+    headers: requestHeaders,
+  });
+
+  if (!res.ok) {
+    let message = `Failed to download template (${res.status})`;
+    const contentType = res.headers.get("content-type") || "";
+    try {
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        message = data?.error || data?.message || message;
+      } else {
+        const text = await res.text();
+        if (text) message = text;
+      }
+    } catch {
+      // keep default message
+    }
+    const err = new Error(message);
+    (err as any).status = res.status;
+    throw err;
+  }
+
+  const contentDisposition = res.headers.get("content-disposition") || "";
+  const filenameMatch = contentDisposition.match(
+    /filename\*?=(?:UTF-8''|")?([^";\r\n]+)"?/i,
+  );
+  const defaultFilename =
+    format === "csv"
+      ? "students_bulk_upload_template.csv"
+      : "Applicants_Bulk_Upload_Template.xlsx";
+  const filename = filenameMatch?.[1]
+    ? decodeURIComponent(filenameMatch[1].trim())
+    : defaultFilename;
+
+  const blob = await res.blob();
+  return { blob, filename };
+};
+
 export const bulkUploadStudents = async (file: File) => {
   const formData = new FormData();
   formData.append("file", file);
@@ -312,8 +372,8 @@ export const bulkUploadStudents = async (file: File) => {
 
   // Create clean headers object with ONLY Authorization
   const uploadHeaders: HeadersInit = {};
-  if (headers['Authorization']) {
-    uploadHeaders['Authorization'] = headers['Authorization'] as string;
+  if ((headers as Record<string, string>)["Authorization"]) {
+    uploadHeaders["Authorization"] = (headers as Record<string, string>)["Authorization"];
   }
 
   const res = await fetch(
@@ -322,8 +382,22 @@ export const bulkUploadStudents = async (file: File) => {
   );
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Upload failed: ${res.status} ${text}`);
+    let message = `Upload failed (${res.status})`;
+    const contentType = res.headers.get("content-type") || "";
+    try {
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        message = data?.error || data?.message || message;
+      } else {
+        const text = await res.text();
+        if (text) message = `Upload failed: ${res.status} ${text}`;
+      }
+    } catch {
+      // keep default message
+    }
+    const err = new Error(message);
+    (err as any).status = res.status;
+    throw err;
   }
 
   return res.json();
