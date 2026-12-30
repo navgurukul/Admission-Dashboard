@@ -103,6 +103,7 @@ export function AddApplicantModal({
   const { toast } = useToast();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isLocationLoading, setIsLocationLoading] = useState(false);
+  const [isDistrictsLoading, setIsDistrictsLoading] = useState(false);
   const [states, setStates] = useState<any[]>([]);
   const [districts, setDistricts] = useState<any[]>([]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -191,21 +192,59 @@ export function AddApplicantModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    let isCurrentRequest = true;
     setIsLocationLoading(true);
-    Promise.all([getConfigurationStates(), getConfigurationDistricts()])
-      .then(([statesData, districtsData]) => {
-        setStates(statesData);
-        setDistricts(districtsData);
+    getConfigurationStates()
+      .then((statesData) => {
+        if (isCurrentRequest) setStates(statesData);
       })
       .catch((error) => {
-        toast({
-          title: "Unable to load locations",
-          description: getFriendlyErrorMessage(error),
-          variant: "destructive",
-        });
+        if (isCurrentRequest) {
+          toast({
+            title: "Unable to load states",
+            description: getFriendlyErrorMessage(error),
+            variant: "destructive",
+          });
+        }
       })
-      .finally(() => setIsLocationLoading(false));
+      .finally(() => {
+        if (isCurrentRequest) setIsLocationLoading(false);
+      });
+    return () => {
+      isCurrentRequest = false;
+    };
   }, [isOpen, toast]);
+
+  useEffect(() => {
+    if (!isOpen || !formData.stateCode) {
+      setDistricts([]);
+      setIsDistrictsLoading(false);
+      return;
+    }
+    let isCurrentRequest = true;
+    setIsDistrictsLoading(true);
+    setDistricts([]);
+    getConfigurationDistricts(formData.stateCode)
+      .then((districtsData) => {
+        if (isCurrentRequest) setDistricts(districtsData);
+      })
+      .catch((error) => {
+        if (isCurrentRequest) {
+          setDistricts([]);
+          toast({
+            title: "Unable to load districts",
+            description: getFriendlyErrorMessage(error),
+            variant: "destructive",
+          });
+        }
+      })
+      .finally(() => {
+        if (isCurrentRequest) setIsDistrictsLoading(false);
+      });
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [isOpen, formData.stateCode, toast]);
 
   useEffect(() => {
     if (formData.question_set_id && questionSetList.length > 0) {
@@ -1190,8 +1229,8 @@ export function AddApplicantModal({
                         setFormData((prev) => ({ ...prev, districtCode: value, district: selected?.name || "" }));
                         setErrors((prev) => ({ ...prev, district: "" }));
                       }}
-                      disabled={!formData.stateCode || isLocationLoading}
-                      placeholder={isLocationLoading ? "Loading districts..." : "Select district"}
+                      disabled={!formData.stateCode || isDistrictsLoading}
+                      placeholder={isDistrictsLoading ? "Loading districts..." : "Select district"}
                       searchPlaceholder="Search district..."
                       emptyText="No district found."
                       className={cn("h-10 border shadow-sm hover:bg-accent", errors.district && "border-red-500")}

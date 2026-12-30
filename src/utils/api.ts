@@ -2565,37 +2565,24 @@ export const updateCampusConfigurationApi = async (
   return result;
 };
 
-const extractOpenAdminEntities = (payload: any): any[] => {
+const extractLocationList = (payload: any): any[] => {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== "object") return [];
-  if (Array.isArray(payload.entities)) return payload.entities;
-
-  for (const key of ["data", "result", "items"]) {
-    const nested = extractOpenAdminEntities(payload[key]);
-    if (nested.length) return nested;
+  for (const key of ["data", "states", "districts", "result", "items"]) {
+    if (Array.isArray(payload[key])) return payload[key];
   }
-
-  for (const value of Object.values(payload)) {
-    if (Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item === "object")) {
-      return value;
-    }
-    const nested = extractOpenAdminEntities(value);
-    if (nested.length) return nested;
-  }
-
   return [];
 };
 
 export const getConfigurationStates = async (): Promise<any[]> => {
-  const response = await fetch("https://api.openadmindata.org/api/v1/in/state.json");
-  if (!response.ok) throw new Error("Failed to fetch states");
-  return extractOpenAdminEntities(await response.json());
+  return extractLocationList(await getAllStates());
 };
 
-export const getConfigurationDistricts = async (): Promise<any[]> => {
-  const response = await fetch("https://api.openadmindata.org/api/v1/in/district.json");
-  if (!response.ok) throw new Error("Failed to fetch districts");
-  return extractOpenAdminEntities(await response.json());
+export const getConfigurationDistricts = async (
+  stateIdentifier: string | number,
+): Promise<any[]> => {
+  if (!stateIdentifier && stateIdentifier !== 0) return [];
+  return extractLocationList(await getDistrictsByState(stateIdentifier));
 };
 
 // Update the WhatsApp group link for a campus
@@ -2839,11 +2826,13 @@ export const getDistrictsByState = async (
         statesArray = statesRes.result;
       }
 
+      const target = String(stateIdentifier).trim().toLowerCase();
       const found = statesArray.find(
         (s: any) =>
-          String(s.state_code).toLowerCase() === String(stateIdentifier).toLowerCase() ||
-          String(s.code).toLowerCase() === String(stateIdentifier).toLowerCase() ||
-          String(s.name).toLowerCase() === String(stateIdentifier).toLowerCase(),
+          String(s.state_code ?? "").trim().toLowerCase() === target ||
+          String(s.code ?? "").trim().toLowerCase() === target ||
+          String(s.state_name ?? "").trim().toLowerCase() === target ||
+          String(s.name ?? "").trim().toLowerCase() === target,
       );
 
       if (found) {
