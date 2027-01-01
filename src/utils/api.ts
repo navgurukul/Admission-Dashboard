@@ -305,6 +305,66 @@ export const searchUsers = async (query: string): Promise<User[]> => {
   return data.data || [];
 };
 
+export const downloadBulkUploadTemplate = async (
+  format: "xlsx" | "csv" = "xlsx",
+  includeSample: boolean = false,
+): Promise<{ blob: Blob; filename: string }> => {
+  const params = new URLSearchParams();
+  if (format === "csv") {
+    params.set("format", "csv");
+    if (includeSample) {
+      params.set("includeSample", "true");
+    }
+  }
+  const query = params.toString();
+  const url = `${BASE_URL}/students/bulkUploadTemplate${query ? `?${query}` : ""}`;
+
+  const headers = getAuthHeaders(false);
+  const requestHeaders: HeadersInit = {};
+  if ((headers as Record<string, string>)["Authorization"]) {
+    requestHeaders["Authorization"] = (headers as Record<string, string>)["Authorization"];
+  }
+
+  const res = await fetch(url, {
+    method: "GET",
+    headers: requestHeaders,
+  });
+
+  if (!res.ok) {
+    let message = `Failed to download template (${res.status})`;
+    const contentType = res.headers.get("content-type") || "";
+    try {
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        message = data?.error || data?.message || message;
+      } else {
+        const text = await res.text();
+        if (text) message = text;
+      }
+    } catch {
+      // keep default message
+    }
+    const err = new Error(message);
+    (err as any).status = res.status;
+    throw err;
+  }
+
+  const contentDisposition = res.headers.get("content-disposition") || "";
+  const filenameMatch = contentDisposition.match(
+    /filename\*?=(?:UTF-8''|")?([^";\r\n]+)"?/i,
+  );
+  const defaultFilename =
+    format === "csv"
+      ? "students_bulk_upload_template.csv"
+      : "Applicants_Bulk_Upload_Template.xlsx";
+  const filename = filenameMatch?.[1]
+    ? decodeURIComponent(filenameMatch[1].trim())
+    : defaultFilename;
+
+  const blob = await res.blob();
+  return { blob, filename };
+};
+
 export const bulkUploadStudents = async (file: File) => {
   const formData = new FormData();
   formData.append("file", file);
@@ -312,8 +372,8 @@ export const bulkUploadStudents = async (file: File) => {
 
   // Create clean headers object with ONLY Authorization
   const uploadHeaders: HeadersInit = {};
-  if (headers['Authorization']) {
-    uploadHeaders['Authorization'] = headers['Authorization'] as string;
+  if ((headers as Record<string, string>)["Authorization"]) {
+    uploadHeaders["Authorization"] = (headers as Record<string, string>)["Authorization"];
   }
 
   const res = await fetch(
@@ -322,8 +382,22 @@ export const bulkUploadStudents = async (file: File) => {
   );
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Upload failed: ${res.status} ${text}`);
+    let message = `Upload failed (${res.status})`;
+    const contentType = res.headers.get("content-type") || "";
+    try {
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        message = data?.error || data?.message || message;
+      } else {
+        const text = await res.text();
+        if (text) message = `Upload failed: ${res.status} ${text}`;
+      }
+    } catch {
+      // keep default message
+    }
+    const err = new Error(message);
+    (err as any).status = res.status;
+    throw err;
   }
 
   return res.json();
@@ -443,21 +517,24 @@ export const deleteRole = async (id: string | number): Promise<void> => {
   }
 };
 
+const readJsonSafely = async (response: Response): Promise<any> => {
+  try {
+    return await response.clone().json();
+  } catch {
+    return null;
+  }
+};
+
 // Learning Round APIs
+// Note: Backend round services already sync students.stage_id / stage_status_id
+// using canUpdateStudentStageFromRound, so the client must not call
+// triggerStudentStatusUpdate here (PUT /students/updateStudentStatus has no demotion guard).
 export const submitLearningRound = async (row: any) => {
   const response = await fetch(`${BASE_URL}/students/submit/learningRoundFeedback`, {
     method: "POST",
     headers: getAuthHeaders(),
     body: JSON.stringify(row),
   });
-
-  if (response.ok && row.student_id) {
-    const data = await response.clone().json();
-    const status = row.learning_round_status || data?.data?.learning_round_status || data?.learning_round_status;
-    if (status) {
-      await triggerStudentStatusUpdate(row.student_id, "learning", status);
-    }
-  }
   return response;
 };
 
@@ -467,15 +544,6 @@ export const updateLearningRound = async (id: number, row: any) => {
     headers: getAuthHeaders(),
     body: JSON.stringify(row),
   });
-
-  if (response.ok) {
-    // For updates, we might need to get student_id if not in row
-    const studentId = row.student_id;
-    const status = row.learning_round_status;
-    if (studentId && status) {
-      await triggerStudentStatusUpdate(studentId, "learning", status);
-    }
-  }
   return response;
 };
 
@@ -486,14 +554,6 @@ export const submitScreeningRound = async (row: any) => {
     headers: getAuthHeaders(),
     body: JSON.stringify(row),
   });
-
-  if (response.ok && row.student_id) {
-    const data = await response.clone().json();
-    const status = row.status || data?.data?.status || data?.status;
-    if (status) {
-      await triggerStudentStatusUpdate(row.student_id, "screening", status);
-    }
-  }
   return response;
 };
 
@@ -503,14 +563,6 @@ export const updateScreeningRound = async (id: number, row: any) => {
     headers: getAuthHeaders(),
     body: JSON.stringify(row),
   });
-
-  if (response.ok) {
-    const studentId = row.student_id;
-    const status = row.status;
-    if (studentId && status) {
-      await triggerStudentStatusUpdate(studentId, "screening", status);
-    }
-  }
   return response;
 };
 
@@ -521,14 +573,6 @@ export const submitCulturalFit = async (row: any) => {
     headers: getAuthHeaders(),
     body: JSON.stringify(row),
   });
-
-  if (response.ok && row.student_id) {
-    const data = await response.clone().json();
-    const status = row.cultural_fit_status || data?.data?.cultural_fit_status || data?.cultural_fit_status;
-    if (status) {
-      await triggerStudentStatusUpdate(row.student_id, "cultural", status);
-    }
-  }
   return response;
 };
 
@@ -538,14 +582,6 @@ export const updateCulturalFit = async (id: number, row: any) => {
     headers: getAuthHeaders(),
     body: JSON.stringify(row),
   });
-
-  if (response.ok) {
-    const studentId = row.student_id;
-    const status = row.cultural_fit_status;
-    if (studentId && status) {
-      await triggerStudentStatusUpdate(studentId, "cultural", status);
-    }
-  }
   return response;
 };
 
@@ -655,7 +691,10 @@ export const API_MAP: Record<
 };
 
 // update
-export const submitFinalDecision = async (payload: any) => {
+export const submitFinalDecision = async (
+  payload: any,
+  options?: { skipStatusSync?: boolean },
+) => {
   const response = await fetch(`${BASE_URL}/students/submit/finalDecision`, {
     method: "POST",
     headers: getAuthHeaders(),
@@ -676,14 +715,22 @@ export const submitFinalDecision = async (payload: any) => {
       responseData?.email_status?.error ||
       responseData?.email_status?.message ||
       responseData?.message ||
+      responseData?.error ||
       "Failed to update final decision";
-    throw new Error(errorMessage);
+    const err = new Error(errorMessage);
+    (err as any).status = response.status;
+    throw err;
   }
 
-  if (payload.student_id) {
-    if (payload.onboarded_status) {
+  if (payload.student_id && !options?.skipStatusSync) {
+    const hasOnboardedStatus =
+      payload.onboarded_status != null && String(payload.onboarded_status).trim() !== "";
+    const hasOfferLetterStatus =
+      payload.offer_letter_status != null && String(payload.offer_letter_status).trim() !== "";
+
+    if (hasOnboardedStatus) {
       await triggerStudentStatusUpdate(payload.student_id, "onboarded", payload.onboarded_status);
-    } else if (payload.offer_letter_status) {
+    } else if (hasOfferLetterStatus) {
       await triggerStudentStatusUpdate(payload.student_id, "final", payload.offer_letter_status);
     }
   }
@@ -3751,13 +3798,17 @@ export const submitCulturalFitRoundFeedback = async (payload: any): Promise<any>
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
-  
-  const data = await response.json();
-  
-  if (!response.ok) {
-    throw new Error(data.message || "Failed to submit cultural fit round feedback");
+
+  const data = await readJsonSafely(response);
+
+  if (!response.ok || data?.success === false) {
+    const err = new Error(
+      data?.message || data?.error || "Failed to submit cultural fit round feedback",
+    );
+    (err as any).status = response.status;
+    throw err;
   }
-  
+
   return data;
 };
 
@@ -3768,13 +3819,17 @@ export const updateCulturalFitRoundFeedback = async (id: number, payload: any): 
     headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
-  
-  const data = await response.json();
-  
-  if (!response.ok) {
-    throw new Error(data.message || "Failed to update cultural fit round feedback");
+
+  const data = await readJsonSafely(response);
+
+  if (!response.ok || data?.success === false) {
+    const err = new Error(
+      data?.message || data?.error || "Failed to update cultural fit round feedback",
+    );
+    (err as any).status = response.status;
+    throw err;
   }
-  
+
   return data;
 };
 

@@ -18,6 +18,7 @@ import {
   submitCulturalFitRoundFeedback,
   updateCulturalFitRoundFeedback,
 } from "@/utils/api";
+import { getFriendlyErrorMessage } from "@/utils/errorUtils";
 
 interface Question {
   id?: number;
@@ -1241,7 +1242,7 @@ export function CfrFeedbackModal({
       console.error("Failed to save feedback:", error);
       toast({
         title: "Error",
-        description: "Failed to save feedback.",
+        description: getFriendlyErrorMessage(error),
         variant: "destructive",
       });
     } finally {

@@ -14,8 +14,9 @@ import { useToast } from "@/components/ui/use-toast";
 import { Download, FileSpreadsheet, Eye } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { CheckCircle, AlertCircle } from "lucide-react";
-import { bulkUploadStudents } from "@/utils/api";
-import { Loader2 } from "lucide-react";
+import { bulkUploadStudents, downloadBulkUploadTemplate } from "@/utils/api";
+import { usePermissions } from "@/hooks/usePermissions";
+import { Loader2, ShieldAlert } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -57,17 +58,20 @@ const instructionGuide: GuideItem[] = [
   {
     title: "2. Do Not Leave Important Fields Empty",
     body: [
-      "Fields marked with an asterisk (*) like *First Name, *Phone Number, and *Prefered School are mandatory and must be filled.",
-      "Make sure you complete all required columns.",
+      "Fields marked with an asterisk (*) are mandatory: *First Name, *Last Name, *Gender, *Phone Number, and *Preferred School.",
+      "Conditional required fields: Learning Round Comments & Culture Fit Comments are mandatory whenever LR/CFR details are filled.",
+      "Fail round dates: Learning Round Date is mandatory for 'Learning Round Fail', and Culture Fit Date is mandatory for 'Culture Fit Round Fail'.",
+      "Admission Letter Sent Date is mandatory for 'Admission Letter Sent' and 'manually_sent' (and must be blank for 'Admission Letter Pending' or 'Waitlisted').",
+      "Joining Date is mandatory when Onboarded Status is 'Onboarded'.",
     ],
   },
   {
     title: "3. Follow the Correct Format",
     body: [
-      "Date of Birth: use YYYY-MM-DD. Example: 2005-10-16",
+      "Dates: use YYYY-MM-DD (e.g., 2005-10-16) for Date of Birth, Date of Test, Learning Round Date, Culture Fit Date, Admission Letter Sent Date, and Joining Date.",
       "*Phone Number: enter a valid 10-digit number.",
       "Email: use a proper email format like example@gmail.com.",
-      "Pincode: numbers only, no letters.",
+      "Pincode: 6-digit numbers only, no letters.",
     ],
   },
   {
@@ -109,10 +113,11 @@ const instructionGuide: GuideItem[] = [
     ],
   },
   {
-    title: "9. Save File Correctly",
+    title: "9. Export Excel Template as CSV Before Uploading",
     body: [
-      "Save the file in .csv format only.",
-      "Do not convert it to Excel (.xlsx) or any other format.",
+      "Download the Excel (.xlsx) template, fill in your data, and export/save it as CSV (UTF-8) before uploading.",
+      "Keep all date columns in YYYY-MM-DD format (do not let Excel switch them to DD/MM/YYYY or M/D/YYYY).",
+      "The upload endpoint only accepts .csv files — not .xlsx or .xls files.",
     ],
   },
   {
@@ -129,20 +134,23 @@ const referenceGuide: GuideItem[] = [
     body: ["10th Pass, 12th Pass, Graduate, Undergraduate"],
   },
   {
-    title: "Qualifying School",
-    body: ["Name of the school the student is currently attending or has graduated from."],
+    title: "Assigned School",
+    body: ["Optional. School assigned to the student (must match an active school in the dashboard)."],
   },
   {
     title: "Partner Name",
     body: ["Name of the partner organization, e.g., Partner XYZ"],
   },
   {
-    title: "*Prefered School",
-    body: ["SOP, SOB, SOF, BCA"],
+    title: "*Preferred School",
+    body: ["SOP, SOB, SOF, BCA (required)."],
   },
   {
-    title: "Campus",
-    body: ["Dantewada, Sarjapur, Pune"],
+    title: "Preferred Campus / Assigned Campus",
+    body: [
+      "Dantewada, Sarjapur, Pune (must match an active campus in the dashboard).",
+      "Assigned Campus is required before setting or updating Admission Letter Status.",
+    ],
   },
   {
     title: "Question Set Name",
@@ -158,10 +166,17 @@ const referenceGuide: GuideItem[] = [
     title: "Status Fields",
     body: [
       "Screening Round Status: Screening Test Pass, Screening Test Fail",
-      "Learning Round Status: Learning Round Pass, Learning Round Fail",
-      "Culture Fit Status: Culture Fit Round Pass, Culture Fit Round Fail",
-      "Admission Letter Status: Admission Letter Sent, Admission Letter Pending, Admission Letter Accepted, Admission Letter Declined, Selected but not joined",
+      "Learning Round Status: Learning Round Pass, Learning Round Fail, No Show, Reschedule, Not Eligible, Disinterested",
+      "Culture Fit Status: Culture Fit Round Pass, Culture Fit Round Fail, CFR Feedback Pending, CFR Review, No Show, Reschedule, Not Eligible, Disinterested",
+      "Admission Letter Status: Admission Letter Sent, Admission Letter Pending, Admission Letter Accepted, Admission Letter Declined, manually_sent, Selected but not joined, Waitlisted",
       "Onboarded Status: Onboarded",
+    ],
+  },
+  {
+    title: "Comments (Mandatory for LR / CFR)",
+    body: [
+      "Learning Round Comments is mandatory whenever any Learning Round details are provided (max 1000 characters).",
+      "Culture Fit Comments is mandatory whenever any Culture Fit details are provided (max 1000 characters).",
     ],
   },
   {
@@ -178,7 +193,12 @@ const referenceGuide: GuideItem[] = [
   },
   {
     title: "Date Fields",
-    body: ["Use YYYY-MM-DD for Date of Birth, Date of Test, and Joining Date."],
+    body: [
+      "Use YYYY-MM-DD for Date of Birth, Date of Test, Learning Round Date, Culture Fit Date, Admission Letter Sent Date, and Joining Date.",
+      "Learning Round Date is mandatory when status is 'Learning Round Fail'; Culture Fit Date is mandatory when status is 'Culture Fit Round Fail' (neither can be in the future).",
+      "Admission Letter Sent Date is mandatory for 'Admission Letter Sent' / 'manually_sent' and cannot be set for 'Admission Letter Pending' / 'Waitlisted'.",
+      "Chronological order: DOB ≤ Date of Test ≤ Learning Round Date ≤ Culture Fit Date ≤ Admission Letter Sent Date ≤ Joining Date.",
+    ],
   },
   {
     title: "Marks Fields",
@@ -186,14 +206,92 @@ const referenceGuide: GuideItem[] = [
   },
 ];
 
+const DATE_COLUMN_HEADER_KEYS = new Set([
+  "date of birth",
+  "date of birth (yyyy-mm-dd)",
+  "dob",
+  "date of test",
+  "date of test (yyyy-mm-dd)",
+  "learning round date",
+  "learning round date (yyyy-mm-dd)",
+  "culture fit date",
+  "culture fit date (yyyy-mm-dd)",
+  "culture fit round date",
+  "culture fit round date (yyyy-mm-dd)",
+  "admission letter sent date",
+  "admission letter sent date (yyyy-mm-dd)",
+  "admission letter sent at",
+  "joining date",
+  "joining date (yyyy-mm-dd)",
+]);
+
+const isValidIsoCalendarDate = (value: string): boolean => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utcDate.getUTCFullYear() === year &&
+    utcDate.getUTCMonth() === month - 1 &&
+    utcDate.getUTCDate() === day
+  );
+};
+
+interface DateFormatWarning {
+  row: number;
+  column: string;
+  value: string;
+}
+
+const findInvalidDateCells = (headers: string[], rows: string[][]): DateFormatWarning[] => {
+  const dateColIndices = headers
+    .map((header, idx) => ({
+      idx,
+      label: header.replace(/^\uFEFF/, "").trim(),
+    }))
+    .filter(({ label }) => DATE_COLUMN_HEADER_KEYS.has(label.toLowerCase()));
+
+  if (dateColIndices.length === 0) return [];
+
+  const warnings: DateFormatWarning[] = [];
+  rows.forEach((row, rowIdx) => {
+    for (const { idx, label } of dateColIndices) {
+      const raw = (row[idx] ?? "").trim();
+      if (raw && !isValidIsoCalendarDate(raw)) {
+        warnings.push({
+          row: rowIdx + 2, // 1-based spreadsheet row including header
+          column: label,
+          value: raw,
+        });
+      }
+    }
+  });
+  return warnings;
+};
+
 const CSVImportModal = ({
   isOpen,
   onClose,
   onSuccess,
 }: CSVImportModalProps) => {
+  const { user, isLoading: isPermissionsLoading } = usePermissions();
+  const isTeamUser = Boolean(
+    user &&
+      (Number(user.user_role_id) === 3 ||
+        String(user.role_name || "").toLowerCase() === "team")
+  );
+  // Backend POST /students/bulkUploadStudents requires Admin (role_id = 1) only;
+  // Team users (role_id = 3) may download the template but cannot upload.
+  const canUploadStudents =
+    !isPermissionsLoading && Number(user?.user_role_id) === 1 && !isTeamUser;
+
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  const [dateFormatWarnings, setDateFormatWarnings] = useState<DateFormatWarning[]>([]);
   const [successCount, setSuccessCount] = useState(0);
   const [insertedCount, setInsertedCount] = useState(0);
   const [updatedCount, setUpdatedCount] = useState(0);
@@ -209,6 +307,21 @@ const CSVImportModal = ({
   const [previewPage, setPreviewPage] = useState(0);
   const [showErrorModal, setShowErrorModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hasNotifiedSuccessRef = useRef(false);
+
+  const notifySuccessOnce = (count = successCount) => {
+    if (count > 0 && !hasNotifiedSuccessRef.current) {
+      hasNotifiedSuccessRef.current = true;
+      onSuccess();
+    }
+  };
+
+  const handleErrorModalOpenChange = (open: boolean) => {
+    setShowErrorModal(open);
+    if (!open) {
+      notifySuccessOnce();
+    }
+  };
 
   const ROWS_PER_PAGE = 20;
 
@@ -225,10 +338,13 @@ const CSVImportModal = ({
       setRowErrors([]);
       setUploadProgress(0);
       setIsProcessing(false);
+      setIsDownloadingTemplate(false);
+      setDateFormatWarnings([]);
       setCsvPreviewData(null);
       setIsPreviewOpen(false);
       setPreviewPage(0);
       setShowErrorModal(false);
+      hasNotifiedSuccessRef.current = false;
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -246,18 +362,30 @@ const CSVImportModal = ({
   };
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canUploadStudents) {
+      setCsvFile(null);
+      setError("Only Admin users can upload student CSV files.");
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      return;
+    }
+
     setError(null);
     setShowResults(false);
     setSuccessCount(0);
+    setInsertedCount(0);
+    setUpdatedCount(0);
     setSkippedCount(0);
     setFailedCount(0);
     setRowErrors([]);
+    setDateFormatWarnings([]);
     setUploadProgress(0);
     setCsvPreviewData(null);
     setIsPreviewOpen(false);
 
     const file = event.target.files && event.target.files[0];
-    if (file && (file.type === "text/csv" || file.name.endsWith(".csv"))) {
+    if (file && (file.type === "text/csv" || file.name.toLowerCase().endsWith(".csv"))) {
       setCsvFile(file);
       
       Papa.parse(file, {
@@ -272,6 +400,7 @@ const CSVImportModal = ({
               const headers = filteredData[0];
               const rows = filteredData.slice(1);
               setCsvPreviewData({ headers, rows });
+              setDateFormatWarnings(findInvalidDateCells(headers, rows));
               setPreviewPage(0);
               setIsPreviewOpen(true);
             } else {
@@ -288,11 +417,16 @@ const CSVImportModal = ({
       });
     } else {
       setCsvFile(null);
-      setError("Please select a valid CSV file.");
+      setError("Please select a valid CSV file. If you filled out the Excel (.xlsx) template, export/save it as CSV (UTF-8) first.");
     }
   };
 
   const handleParse = async () => {
+    if (!canUploadStudents) {
+      setError("Only Admin users can upload student CSV files.");
+      return;
+    }
+
     if (!csvFile) {
       setError("Please select a CSV file.");
       return;
@@ -301,9 +435,12 @@ const CSVImportModal = ({
     setError(null);
     setShowResults(false);
     setSuccessCount(0);
+    setInsertedCount(0);
+    setUpdatedCount(0);
     setSkippedCount(0);
     setFailedCount(0);
     setRowErrors([]);
+    hasNotifiedSuccessRef.current = false;
     setIsProcessing(true);
 
     try {
@@ -345,14 +482,18 @@ const CSVImportModal = ({
           variant: "default",
           className: "border-green-500 bg-green-50 text-green-900",
         });
-        onSuccess();
+        notifySuccessOnce(totalSuccess);
       }
       
       // Always show the results modal to display counts
       setShowErrorModal(true);
     } catch (error: any) {
       console.error("Upload failed:", error);
-      setError(error.message || "Something went wrong while uploading your CSV file. Please check it and try again.");
+      if (error?.status === 403) {
+        setError(error.message || "Admin access required to upload student CSV files.");
+      } else {
+        setError(error.message || "Something went wrong while uploading your CSV file. Please check it and try again.");
+      }
       setIsProcessing(false);
     }
   };
@@ -389,22 +530,37 @@ const CSVImportModal = ({
   // Removed client-side processCSVData as backend now handles everything and returns results
 
 
-  const downloadTemplate = () => {
-    // Full student data import (Download static Excel file from public folder)
-    const link = document.createElement("a");
-    link.href = "/Applicants_Bulk_Upload_Template.xlsx";
-    link.download = "Applicants_Bulk_Upload_Template.xlsx";
-    link.style.visibility = "hidden";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const downloadTemplate = async () => {
+    setIsDownloadingTemplate(true);
+    try {
+      const { blob, filename } = await downloadBulkUploadTemplate("xlsx");
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.style.visibility = "hidden";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
 
-    toast({
-      title: "✅ Template Downloaded",
-      description: "Excel template has been downloaded successfully!",
-      variant: "default",
-      className: "border-green-500 bg-green-50 text-green-900",
-    });
+      toast({
+        title: "✅ Template Downloaded",
+        description:
+          "Excel template downloaded. Export/save as CSV (UTF-8) with YYYY-MM-DD dates before uploading.",
+        variant: "default",
+        className: "border-green-500 bg-green-50 text-green-900",
+      });
+    } catch (err: any) {
+      console.error("Failed to download template:", err);
+      toast({
+        title: "Template Download Failed",
+        description: err?.message || "Could not download the bulk upload template. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
   };
 
   const renderGuideItems = (items: GuideItem[], itemType: string) => (
@@ -485,17 +641,22 @@ const CSVImportModal = ({
                 <Label className="text-sm font-medium text-slate-800">Download Template:</Label>
                 <div className="flex justify-center py-2">
                   <Button
-                    onClick={() => downloadTemplate()}
+                    onClick={downloadTemplate}
+                    disabled={isDownloadingTemplate}
                     variant="outline"
                     className="flex items-center gap-2 text-sm px-6 h-10 rounded-lg shadow-sm border-pink-200 bg-pink-50 text-pink-700 hover:bg-pink-100 hover:text-pink-800 transition-colors"
                     type="button"
                   >
-                    <Download className="h-4 w-4" />
-                    Download Import Template
+                    {isDownloadingTemplate ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    {isDownloadingTemplate ? "Downloading..." : "Download Import Template"}
                   </Button>
                 </div>
                 <p className="text-sm text-slate-500 mt-2">
-                  • <strong className="text-slate-600 font-semibold">Student Import Template:</strong> Use this template to import student records with all required information.
+                  • <strong className="text-slate-600 font-semibold">Student Import Template:</strong> Downloaded live from the server with all 44 columns and dropdowns. Export/save as <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">.csv</code> (UTF-8) and keep dates in <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">YYYY-MM-DD</code> format before uploading.
                 </p>
               </div>
 
@@ -510,6 +671,15 @@ const CSVImportModal = ({
                 </div>
               </div>
 
+              {!isPermissionsLoading && !canUploadStudents && (
+                <div className="flex items-start gap-2.5 p-3 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-xl mb-2">
+                  <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Only Admin users can upload student CSV files. You can still download the bulk upload template above.
+                  </span>
+                </div>
+              )}
+
               <div className="flex items-center gap-6">
                 <Label htmlFor="file" className="w-[80px] text-right text-base text-slate-700 shrink-0 font-medium">
                   CSV File
@@ -519,7 +689,8 @@ const CSVImportModal = ({
                     type="file"
                     id="file"
                     ref={fileInputRef}
-                    className="flex-1 cursor-pointer h-11 py-2 text-slate-600 bg-white file:bg-pink-50 file:text-pink-700 file:border-0 file:rounded-md file:px-4 file:py-1 file:mr-4 file:font-medium file:cursor-pointer hover:file:bg-pink-100"
+                    disabled={!canUploadStudents || isProcessing}
+                    className="flex-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 h-11 py-2 text-slate-600 bg-white file:bg-pink-50 file:text-pink-700 file:border-0 file:rounded-md file:px-4 file:py-1 file:mr-4 file:font-medium file:cursor-pointer hover:file:bg-pink-100"
                     accept=".csv"
                     onChange={handleFileChange}
                   />
@@ -538,6 +709,25 @@ const CSVImportModal = ({
                 </div>
               </div>
             </div>
+
+            {dateFormatWarnings.length > 0 && (
+              <div className="flex items-start gap-2 p-3 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl">
+                <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    {dateFormatWarnings.length} date value{dateFormatWarnings.length === 1 ? "" : "s"} not in YYYY-MM-DD format
+                  </p>
+                  <p className="text-amber-800">
+                    The backend requires dates in <code className="bg-amber-100 px-1 rounded">YYYY-MM-DD</code>. Examples:{" "}
+                    {dateFormatWarnings
+                      .slice(0, 3)
+                      .map((w) => `Row ${w.row} ${w.column} ("${w.value}")`)
+                      .join(", ")}
+                    {dateFormatWarnings.length > 3 ? `, and ${dateFormatWarnings.length - 3} more.` : "."}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {error && (
               <div className="flex items-center p-3 text-sm text-destructive bg-destructive/10 rounded-xl">
@@ -581,7 +771,7 @@ const CSVImportModal = ({
                     variant="outline" 
                     size="sm" 
                     onClick={() => {
-                      if (successCount > 0) onSuccess();
+                      notifySuccessOnce();
                       onClose();
                     }}
                     className="border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
@@ -606,7 +796,7 @@ const CSVImportModal = ({
             <div className="flex justify-end p-6 pt-2">
               <Button
                 onClick={handleParse}
-                disabled={!csvFile || isProcessing}
+                disabled={!canUploadStudents || !csvFile || isProcessing}
                 className="h-10 px-8 text-sm font-semibold flex items-center gap-2"
               >
                 {isProcessing && <Loader2 className="animate-spin h-4 w-4" />}
@@ -672,7 +862,7 @@ const CSVImportModal = ({
                     setIsPreviewOpen(false);
                     handleParse();
                   }}
-                  disabled={isProcessing}
+                  disabled={!canUploadStudents || isProcessing}
                   className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs flex items-center gap-1.5 shadow-sm"
                 >
                   {isProcessing ? (
@@ -687,6 +877,19 @@ const CSVImportModal = ({
 
             {/* Grid Preview Area */}
             <div className="flex-1 overflow-hidden p-4 sm:p-6 bg-slate-50/50 flex flex-col min-h-0 gap-3">
+              {dateFormatWarnings.length > 0 && (
+                <div className="flex items-start gap-2 p-2.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg shrink-0">
+                  <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{dateFormatWarnings.length} date cell{dateFormatWarnings.length === 1 ? "" : "s"}</strong> are not in <code className="bg-amber-100 px-1 rounded">YYYY-MM-DD</code> format (e.g.,{" "}
+                    {dateFormatWarnings
+                      .slice(0, 3)
+                      .map((w) => `Row ${w.row} ${w.column}: "${w.value}"`)
+                      .join(", ")}
+                    ). Please check your Excel → CSV export before importing.
+                  </span>
+                </div>
+              )}
 
               {/* Pagination Controls */}
               {csvPreviewData && (
@@ -784,7 +987,7 @@ const CSVImportModal = ({
     </Dialog>
 
     {/* Error Details Modal */}
-    <Dialog open={showErrorModal} onOpenChange={setShowErrorModal}>
+    <Dialog open={showErrorModal} onOpenChange={handleErrorModalOpenChange}>
       <DialogContent className="sm:max-w-[750px] max-h-[85vh] flex flex-col p-0 overflow-hidden">
         <DialogHeader className="p-6 pb-4 border-b shrink-0 bg-slate-50/50">
           <DialogTitle className="flex items-center gap-2 text-xl">
@@ -843,7 +1046,7 @@ const CSVImportModal = ({
                     <TableCell className="font-medium text-xs break-all">
                       {err.identifier}
                     </TableCell>
-                    <TableCell className={`text-xs whitespace-normal break-words ${err.error.includes("Skipped") ? "text-yellow-600 font-medium" : "text-destructive"}`}>
+                    <TableCell className={`text-xs whitespace-pre-line break-words ${err.error.includes("Skipped") ? "text-yellow-600 font-medium" : "text-destructive"}`}>
                       {err.error}
                     </TableCell>
                   </TableRow>
@@ -855,8 +1058,7 @@ const CSVImportModal = ({
         
         <div className="flex justify-end p-4 border-t bg-background shrink-0">
           <Button onClick={() => {
-            setShowErrorModal(false);
-            if (successCount > 0) onSuccess();
+            handleErrorModalOpenChange(false);
             if (failedCount === 0 && skippedCount === 0) onClose();
           }}>Close</Button>
         </div>

@@ -510,17 +510,22 @@ export function InlineSubform({
     };
 
     try {
-      let res;
+      let res: any;
       if (row.id) {
         const response = await updateApi(row.id, payload);
-        res =
-          typeof response.json === "function"
-            ? await response.json()
-            : response;
+        const isHttpError = typeof response?.ok === "boolean" && !response.ok;
+        try {
+          res =
+            typeof response?.json === "function"
+              ? await response.json()
+              : response;
+        } catch {
+          res = null;
+        }
 
-        // Check if the response indicates an error
-        if (res.success === false) {
-          throw new Error(res.message || "Failed to update entry");
+        // Check if the HTTP status or response body indicates an error
+        if (isHttpError || res?.success === false) {
+          throw new Error(res?.message || res?.error || "Failed to update entry");
         }
 
         toast({
@@ -531,14 +536,19 @@ export function InlineSubform({
         });
       } else {
         const response = await submitApi(payload);
-        res =
-          typeof response.json === "function"
-            ? await response.json()
-            : response;
+        const isHttpError = typeof response?.ok === "boolean" && !response.ok;
+        try {
+          res =
+            typeof response?.json === "function"
+              ? await response.json()
+              : response;
+        } catch {
+          res = null;
+        }
         
-        // Check if the response indicates an error
-        if (res.success === false) {
-          throw new Error(res.message || "Failed to create entry");
+        // Check if the HTTP status or response body indicates an error
+        if (isHttpError || res?.success === false) {
+          throw new Error(res?.message || res?.error || "Failed to create entry");
         }
         
         toast({
