@@ -2072,7 +2072,7 @@ const ApplicantTable = () => {
               />
             )}
             <TableActions
-              onCSVImport={hasEditAccess ? () => { ensureReferenceDataLoaded(); setShowCSVImport(true); } : undefined}
+              onCSVImport={canEditApplicantDetails ? () => { ensureReferenceDataLoaded(); setShowCSVImport(true); } : undefined}
               onExportCSV={exportToCSV}
               onShowFilters={() => { setShowAdvancedFilters(true); }}
               onAddApplicant={canEditApplicantDetails ? () => { ensureReferenceDataLoaded(); setShowAddModal(true); } : undefined}

@@ -261,9 +261,11 @@ const FinalNoteSection = ({ currentApplicant, canEditApplicantDetails, handleFin
 
   const handleSave = async () => {
     setIsUpdating(true);
-    await handleFinalDecisionUpdate("final_notes", draft);
+    const saved = await handleFinalDecisionUpdate("final_notes", draft);
     setIsUpdating(false);
-    setIsEditing(false);
+    if (saved) {
+      setIsEditing(false);
+    }
   };
 
   // Truncate logic
@@ -1688,8 +1690,8 @@ Interviewer: ${interviewerName}`;
     setPendingOfferLetterValue(null);
   };
 
-  const handleFinalDecisionUpdate = async (field: string, value: any) => {
-    if (!currentApplicant?.id) return;
+  const handleFinalDecisionUpdate = async (field: string, value: any): Promise<boolean> => {
+    if (!currentApplicant?.id) return false;
     try {
       // Use existing local state instead of fetching again
       const existingDecision = currentApplicant?.final_decisions?.[0] || {};
@@ -1700,28 +1702,44 @@ Interviewer: ${interviewerName}`;
         currentJoiningDate = existingDecision.joining_date.split("T")[0];
       }
 
-      // Create payload with ALL existing values preserved
-      const payload: Record<string, any> = {
-        student_id: currentApplicant.id,
-        id: existingDecision.id,
-        // Preserve ALL existing values
-        offer_letter_status: existingDecision.offer_letter_status ?? null,
-        onboarded_status: existingDecision.onboarded_status ?? null,
-        final_notes: existingDecision.final_notes ?? null,
-        joining_date: currentJoiningDate || null,
-        stage_id: existingDecision.stage_id ?? null,
-      };
+      const isFinalNotesOnly = field === "final_notes";
+      const isStatusField = field === "offer_letter_status" || field === "onboarded_status";
 
-      // Override with the new value being updated
-      if (field === "joining_date") {
-        payload.joining_date = value !== "" ? value : null;
-      } else {
-        payload[field] = value;
+      // Create payload with ALL existing values preserved (except notes-only edits,
+      // which only send final_notes so they never trigger stage prerequisite checks)
+      const payload: Record<string, any> = isFinalNotesOnly
+        ? {
+            student_id: currentApplicant.id,
+            id: existingDecision.id,
+            final_notes: value,
+          }
+        : {
+            student_id: currentApplicant.id,
+            id: existingDecision.id,
+            // Preserve ALL existing values
+            offer_letter_status: existingDecision.offer_letter_status ?? null,
+            onboarded_status: existingDecision.onboarded_status ?? null,
+            final_notes: existingDecision.final_notes ?? null,
+            joining_date: currentJoiningDate || null,
+            stage_id: existingDecision.stage_id ?? null,
+          };
+
+      if (!isFinalNotesOnly) {
+        // Override with the new value being updated
+        if (field === "joining_date") {
+          payload.joining_date = value !== "" ? value : null;
+        } else {
+          payload[field] = value;
+        }
       }
 
       // Determine stage_id based on offer_letter_status and onboarded_status
-      const offerLetterStatus = payload.offer_letter_status;
-      const onboardedStatus = payload.onboarded_status;
+      const offerLetterStatus = isFinalNotesOnly
+        ? existingDecision.offer_letter_status ?? null
+        : payload.offer_letter_status;
+      const onboardedStatus = isFinalNotesOnly
+        ? existingDecision.onboarded_status ?? null
+        : payload.onboarded_status;
 
       // Find stage IDs by name
       const finalDecisionStage = stages.find(
@@ -1729,23 +1747,25 @@ Interviewer: ${interviewerName}`;
       );
       const onboardedStage = stages.find((s) => s.name === "Onboarded");
 
-      let newStageId = payload.stage_id; // Keep existing stage by default
+      let newStageId = existingDecision.stage_id ?? null; // Keep existing stage by default
 
-      if (offerLetterStatus != null && onboardedStatus != null) {
-        // Both offer letter and onboarded exist -> stage 5 (Onboarded)
-        newStageId = onboardedStage?.id || 5;
-      } else if (offerLetterStatus != null && onboardedStatus == null) {
-        // Only offer letter exists -> stage 4 (Final Decision)
-        newStageId = finalDecisionStage?.id || 4;
-      } else if (onboardedStatus != null) {
-        // Only onboarded exists -> stage 5 (Onboarded)
-        newStageId = onboardedStage?.id || 5;
+      if (!isFinalNotesOnly) {
+        if (offerLetterStatus != null && onboardedStatus != null) {
+          // Both offer letter and onboarded exist -> stage 5 (Onboarded)
+          newStageId = onboardedStage?.id || 5;
+        } else if (offerLetterStatus != null && onboardedStatus == null) {
+          // Only offer letter exists -> stage 4 (Final Decision)
+          newStageId = finalDecisionStage?.id || 4;
+        } else if (onboardedStatus != null) {
+          // Only onboarded exists -> stage 5 (Onboarded)
+          newStageId = onboardedStage?.id || 5;
+        }
+        payload.stage_id = newStageId;
       }
-      // else: keep existing stage (newStageId remains payload.stage_id)
 
-      payload.stage_id = newStageId;
-
-      const response = await submitFinalDecision(payload);
+      const response = await submitFinalDecision(payload, {
+        skipStatusSync: !isStatusField,
+      });
       
       let responseData: any = null;
       try {
@@ -1789,6 +1809,7 @@ Interviewer: ${interviewerName}`;
         variant: "default",
         className: "border-green-400 bg-green-50 text-green-900",
       });
+      return true;
     } catch (err) {
       console.error("Failed to update final decision", err);
       toast({
@@ -1797,6 +1818,7 @@ Interviewer: ${interviewerName}`;
         variant: "destructive",
         className: "border-red-500 bg-red-50 text-red-900",
       });
+      return false;
     }
   };
 

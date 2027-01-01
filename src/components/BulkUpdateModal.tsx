@@ -431,12 +431,19 @@ export function BulkUpdateModal({
       await bulkUpdateStudents(payload);
 
       // If final decision fields are present, update them separately
+      let finalDecisionFailures: Array<{ studentId: string; reason: string }> = [];
+      let finalDecisionSuccessCount = 0;
+
       if (
         updateData.finalNotes ||
         updateData.offerLetterStatus !== "no_change" ||
         updateData.onboardedStatus !== "no_change" ||
         updateData.joiningDate
       ) {
+        const hasStatusChange =
+          updateData.offerLetterStatus !== "no_change" ||
+          updateData.onboardedStatus !== "no_change";
+
         // Update final decision for each student
         const finalDecisionPromises = selectedApplicants.map((studentId) => {
           const finalDecisionPayload: any = {
@@ -457,10 +464,40 @@ export function BulkUpdateModal({
             finalDecisionPayload.joining_date = updateData.joiningDate;
           }
 
-          return submitFinalDecision(finalDecisionPayload);
+          return submitFinalDecision(finalDecisionPayload, {
+            skipStatusSync: !hasStatusChange,
+          });
         });
 
-        await Promise.all(finalDecisionPromises);
+        const settled = await Promise.allSettled(finalDecisionPromises);
+        settled.forEach((result, index) => {
+          if (result.status === "fulfilled") {
+            finalDecisionSuccessCount++;
+          } else {
+            finalDecisionFailures.push({
+              studentId: String(selectedApplicants[index]),
+              reason: getFriendlyErrorMessage(result.reason),
+            });
+          }
+        });
+      }
+
+      if (finalDecisionFailures.length > 0) {
+        const preview = finalDecisionFailures
+          .slice(0, 3)
+          .map((f) => `ID ${f.studentId}: ${f.reason}`)
+          .join("; ");
+        const extraCount = finalDecisionFailures.length - 3;
+
+        // Refresh table so any updates that succeeded are reflected immediately
+        onSuccess();
+        toast({
+          title: `⚠️ Partial Bulk Update (${finalDecisionSuccessCount} succeeded, ${finalDecisionFailures.length} failed)`,
+          description: `Profile updates were saved, but some final decision updates were refused: ${preview}${extraCount > 0 ? ` (+${extraCount} more)` : ""}`,
+          variant: "destructive",
+          className: "border-red-500 bg-red-50 text-red-900",
+        });
+        return;
       }
 
       toast({
